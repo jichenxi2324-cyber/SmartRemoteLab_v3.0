@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>芯火征途 - 远程智能监测终端</title>
+    
+    <!-- 1. 引入 React 核心库 -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- 2. 引入 Babel 用于浏览器端编译 JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- 3. 引入 Tailwind CSS 用于样式 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 4. 引入 Lucide 图标库 (全局版) -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;600&display=swap');
+        
+        :root {
+            --bg-color: #020617; /* slate-950 */
+        }
+
+        body, html {
+            background-color: var(--bg-color);
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            width: 100%;
+            overflow: hidden;
+        }
+
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        .font-sans { font-family: 'Inter', sans-serif; }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        .crt-effect { animation: textShadow 1.6s infinite; }
+        @keyframes textShadow {
+            0% { text-shadow: 0.4px 0 1px rgba(0,30,255,0.5), -0.4px 0 1px rgba(255,0,80,0.3), 0 0 3px; }
+            5% { text-shadow: 2.8px 0 1px rgba(0,30,255,0.5), -2.8px 0 1px rgba(255,0,80,0.3), 0 0 3px; }
+            100% { text-shadow: 0.4px 0 1px rgba(0,30,255,0.5), -0.4px 0 1px rgba(255,0,80,0.3), 0 0 3px; }
+        }
+        
+        .panel-border {
+            border: 1px solid #1e293b;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2), 0 2px 4px -1px rgba(0, 0, 0, 0.1);
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(8px);
+        }
+        
+        .glass-header {
+            background: rgba(15, 23, 42, 0.8);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid #1e293b;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // 获取 React Hooks
+        const { useState, useEffect, useRef } = React;
+        
+        // --- 图标组件兼容层 ---
+        // 将 lucide-react 的组件写法转换为浏览器可用的全局 lucide 调用
+        const Icon = ({ name, className }) => {
+            const iconRef = useRef(null);
+            useEffect(() => {
+                if (window.lucide) {
+                    window.lucide.createIcons({
+                        root: iconRef.current ? iconRef.current.parentNode : document,
+                        nameAttr: 'data-lucide',
+                        attrs: { class: className }
+                    });
+                }
+            }); // 每次渲染都更新
+            return <i ref={iconRef} data-lucide={name} className={className}></i>;
+        };
+
+        // 定义代码中用到的所有图标组件
+        const Activity = (p) => <Icon name="activity" {...p} />;
+        const Wifi = (p) => <Icon name="wifi" {...p} />;
+        const WifiOff = (p) => <Icon name="wifi-off" {...p} />;
+        const Send = (p) => <Icon name="send" {...p} />;
+        const Terminal = (p) => <Icon name="terminal" {...p} />;
+        const BarChart3 = (p) => <Icon name="bar-chart-3" {...p} />;
+        const Radio = (p) => <Icon name="radio" {...p} />;
+        const Zap = (p) => <Icon name="zap" {...p} />;
+        const Server = (p) => <Icon name="server" {...p} />;
+        const MonitorPlay = (p) => <Icon name="monitor-play" {...p} />;
+        const Power = (p) => <Icon name="power" {...p} />;
+        const Cpu = (p) => <Icon name="cpu" {...p} />;
+        const AlertCircle = (p) => <Icon name="alert-circle" {...p} />;
+        const CheckCircle2 = (p) => <Icon name="check-circle-2" {...p} />;
+
+        // --- 模拟数据生成器 ---
+        const mockDataGenerator = () => {
+            const time = Date.now() / 1000;
+            const freq = 1000 + Math.sin(time) * 50;
+            const vmax = 2.0 + Math.random() * 0.1;
+            const vmin = -2.0 + Math.random() * 0.1;
+            const thd = 1.5 + Math.random() * 0.5;
+            const phase = (time * 50) % 360;
+            const type = time % 10 > 5 ? 'S' : 'Q'; 
+            return `CH1: FREQ=${freq.toFixed(1)} vmax=${vmax.toFixed(2)} vmin=${vmin.toFixed(2)} Phase:${phase.toFixed(2)} THD:${thd.toFixed(2)}% TYPE:${type} DUTY:50.00%`;
+        };
+
+        // --- 子组件: 波形显示 ---
+        const ScopeDisplay = ({ data, active }) => {
+            const canvasRef = useRef(null);
+
+            useEffect(() => {
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                let animationId;
+                
+                const draw = () => {
+                    if (!canvas) return;
+                    const dpr = window.devicePixelRatio || 1;
+                    const rect = canvas.getBoundingClientRect();
+                    if (canvas.width !== rect.width * dpr || canvas.height !== rect.height * dpr) {
+                        canvas.width = rect.width * dpr;
+                        canvas.height = rect.height * dpr;
+                        ctx.scale(dpr, dpr);
+                    }
+                    
+                    const width = rect.width;
+                    const height = rect.height;
+                    const centerY = height / 2;
+                    const scaleY = (height / 2) / 4; 
+
+                    ctx.fillStyle = '#020617';
+                    ctx.fillRect(0, 0, width, height);
+                    
+                    ctx.strokeStyle = '#1e293b';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    const gridSize = 50;
+                    for(let x=0; x<width; x+=gridSize) { ctx.moveTo(x, 0); ctx.lineTo(x, height); }
+                    for(let y=0; y<height; y+=gridSize) { ctx.moveTo(0, y); ctx.lineTo(width, y); }
+                    ctx.stroke();
+
+                    ctx.strokeStyle = '#334155';
+                    ctx.beginPath();
+                    ctx.moveTo(0, centerY); ctx.lineTo(width, centerY);
+                    ctx.moveTo(width/2, 0); ctx.lineTo(width/2, height);
+                    ctx.stroke();
+
+                    if (!active) {
+                        ctx.fillStyle = '#475569';
+                        ctx.font = '14px Inter';
+                        ctx.textAlign = 'center';
+                        ctx.fillText("WAITING FOR SIGNAL...", width/2, height/2 - 10);
+                        return;
+                    }
+
+                    const freq = data.freq || 1000;
+                    const vpp = (data.vmax - data.vmin) || 4;
+                    const offset = (data.vmax + data.vmin) / 2 || 0;
+                    const type = data.type || 'S';
+                    const phase = data.phase || 0;
+
+                    ctx.strokeStyle = '#10b981'; 
+                    ctx.lineWidth = 2;
+                    ctx.shadowBlur = 8;
+                    ctx.shadowColor = 'rgba(16, 185, 129, 0.5)';
+                    ctx.beginPath();
+
+                    const periodsToShow = 3;
+                    const pointsPerPixel = (Math.PI * 2 * periodsToShow) / width;
+                    const phaseRad = (phase * Math.PI) / 180;
+                    const timeOffset = (Date.now() / 1000) * freq * 0.1;
+
+                    for (let x = 0; x < width; x++) {
+                        const t = x * pointsPerPixel - timeOffset + phaseRad;
+                        let y_norm = 0;
+                        if (type === 'S') y_norm = Math.sin(t);
+                        else if (type === 'Q') y_norm = (t % (2 * Math.PI) < Math.PI) ? 1 : -1;
+                        else if (type === 'T') y_norm = Math.asin(Math.sin(t)) / (Math.PI/2);
+                        else if (type === 'P') y_norm = (t % (2 * Math.PI) < 0.5) ? 1 : -1;
+                        else if (type === 'U') y_norm = (Math.random() - 0.5) * 2;
+
+                        if (data.thd > 1) y_norm += 0.1 * Math.sin(3*t);
+
+                        const val = (y_norm * (vpp/2)) + offset;
+                        const plotY = centerY - (val * scaleY);
+                        if (x === 0) ctx.moveTo(x, plotY);
+                        else ctx.lineTo(x, plotY);
+                    }
+                    ctx.stroke();
+                    ctx.shadowBlur = 0;
+
+                    animationId = requestAnimationFrame(draw);
+                };
+
+                draw();
+                return () => cancelAnimationFrame(animationId);
+            }, [data, active]);
+
+            return <canvas ref={canvasRef} className="w-full h-full rounded-lg" style={{width: '100%', height: '100%'}} />;
+        };
+
+        // --- 子组件: 频谱显示 ---
+        const SpectrumDisplay = ({ data, active }) => {
+            const canvasRef = useRef(null);
+
+            useEffect(() => {
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                let animationId;
+                
+                const draw = () => {
+                    if (!canvas) return;
+                    const dpr = window.devicePixelRatio || 1;
+                    const rect = canvas.getBoundingClientRect();
+                    if (canvas.width !== rect.width * dpr) {
+                        canvas.width = rect.width * dpr;
+                        canvas.height = rect.height * dpr;
+                        ctx.scale(dpr, dpr);
+                    }
+
+                    const width = rect.width;
+                    const height = rect.height;
+                    
+                    ctx.clearRect(0,0,width,height);
+                    ctx.fillStyle = '#020617';
+                    ctx.fillRect(0, 0, width, height);
+                    
+                    ctx.strokeStyle = '#1e293b';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    for(let x=0; x<width; x+=width/4) { ctx.moveTo(x, 0); ctx.lineTo(x, height); }
+                    ctx.stroke();
+
+                    if (!active) return;
+
+                    const fundamentalX = width * 0.15; 
+                    const barWidth = 12;
+                    const hMax = height - 25;
+                    
+                    const drawBar = (x, h, color, text) => {
+                        const gradient = ctx.createLinearGradient(0, height - h, 0, height);
+                        gradient.addColorStop(0, color);
+                        gradient.addColorStop(1, 'rgba(0,0,0,0)');
+                        
+                        ctx.fillStyle = gradient;
+                        ctx.fillRect(x - barWidth/2, height - h - 20, barWidth, h);
+                        
+                        ctx.fillStyle = '#64748b';
+                        ctx.font = '10px Inter';
+                        ctx.textAlign = 'center';
+                        if(text) ctx.fillText(text, x, height - 5);
+                    };
+
+                    const f = data.freq || 0;
+                    drawBar(fundamentalX, hMax * 0.8, '#3b82f6', `${(f/1000).toFixed(1)}k`);
+                    
+                    const thd = data.thd || 0;
+                    const harmonicBaseH = (hMax * 0.8 * (thd / 100)) * 5; 
+                    
+                    drawBar(fundamentalX * 2, harmonicBaseH * 0.8, '#a855f7', '2nd');
+                    drawBar(fundamentalX * 3, harmonicBaseH * 0.6, '#a855f7', '3rd');
+                    drawBar(fundamentalX * 4, harmonicBaseH * 0.4, '#a855f7', '4th');
+                    drawBar(fundamentalX * 5, harmonicBaseH * 0.3, '#a855f7', '5th');
+
+                    ctx.fillStyle = '#f59e0b';
+                    ctx.font = 'bold 12px Inter';
+                    ctx.textAlign = 'right';
+                    ctx.fillText(`THD: ${thd.toFixed(2)}%`, width - 10, 20);
+                    
+                    animationId = requestAnimationFrame(draw);
+                };
+                
+                draw();
+                return () => cancelAnimationFrame(animationId);
+            }, [data, active]);
+
+            return <canvas ref={canvasRef} className="w-full h-full rounded-lg" style={{width: '100%', height: '100%'}} />;
+        };
+
+        // --- 主应用组件 ---
+        const App = () => {
+            const [metrics, setMetrics] = useState({
+                freq: 0, vmax: 0, vmin: 0, phase: 0, thd: 0, type: 'S', duty: 50
+            });
+            const [simMode, setSimMode] = useState(true);
+            const [isConnected, setIsConnected] = useState(false);
+            const [logs, setLogs] = useState([]);
+            const [inputCmd, setInputCmd] = useState('');
+            const [stats, setStats] = useState({ rxCount: 0, txCount: 0 });
+            const logEndRef = useRef(null);
+            const [ws, setWs] = useState(null);
+
+            useEffect(() => {
+                logEndRef.current?.scrollIntoView({ behavior: "smooth" });
+            }, [logs]);
+
+            useEffect(() => {
+                let timer;
+                if (simMode && isConnected) {
+                    timer = setInterval(() => {
+                        const raw = mockDataGenerator();
+                        handleIncomingData(raw);
+                    }, 500);
+                }
+                return () => clearInterval(timer);
+            }, [simMode, isConnected]);
+
+            const handleIncomingData = (text) => {
+                setStats(prev => ({ ...prev, rxCount: prev.rxCount + text.length }));
+                setLogs(prev => [...prev.slice(-29), { dir: 'RX', text, time: new Date().toLocaleTimeString() }]);
+
+                if (text.startsWith('CH1:') || text.includes('CH1:')) {
+                    const extract = (key) => {
+                        const regex = new RegExp(`${key}[=:]\\s*([\\d\\.\\-\\w]+)`, 'i');
+                        const match = text.match(regex);
+                        return match ? match[1] : null;
+                    };
+                    setMetrics({
+                        freq: parseFloat(extract('FREQ')) || 0,
+                        vmax: parseFloat(extract('vmax')) || 0,
+                        vmin: parseFloat(extract('vmin')) || 0,
+                        phase: parseFloat(extract('Phase')) || 0,
+                        thd: parseFloat(extract('THD')) || 0,
+                        duty: parseFloat(extract('DUTY')) || 50,
+                        type: extract('TYPE') || 'U'
+                    });
+                }
+            };
+
+            const toggleConnection = () => {
+                if (isConnected) {
+                    setIsConnected(false);
+                    if (ws) ws.close();
+                    addLog('SYS', '已断开连接');
+                } else {
+                    if (simMode) {
+                        setIsConnected(true);
+                        addLog('SYS', '模拟仿真模式已启动');
+                    } else {
+                        try {
+                            const socket = new WebSocket('ws://localhost:8765');
+                            socket.onopen = () => { setIsConnected(true); addLog('SYS', 'WebSocket 已连接'); };
+                            socket.onmessage = (e) => handleIncomingData(e.data);
+                            socket.onclose = () => { setIsConnected(false); addLog('SYS', 'WebSocket 连接断开'); };
+                            setWs(socket);
+                        } catch (e) {
+                            addLog('ERR', '连接错误: ' + e.message);
+                        }
+                    }
+                }
+            };
+
+            const addLog = (dir, text) => {
+                setLogs(prev => [...prev.slice(-29), { dir, text, time: new Date().toLocaleTimeString() }]);
+            };
+
+            const sendCommand = (cmdText) => {
+                if (!isConnected) return alert("请先打开连接！");
+                
+                let payload = cmdText;
+                if (cmdText === "Vmax 2500") payload = "AAAAA";
+                else if (cmdText === "Vmin 1000") payload = "BBBBB";
+                else if (cmdText === "Fmax 250000") payload = "CCCCC";
+                else if (cmdText === "Fmin 150000") payload = "DDDDD";
+                else if (cmdText === "REF_FREQ 200000") payload = "EEEEE";
+                else if (cmdText === "?") payload = "?????";
+
+                addLog('TX', `${cmdText} -> [${payload}]`);
+                setStats(prev => ({ ...prev, txCount: prev.txCount + payload.length }));
+
+                if (simMode && payload === "?????") {
+                    setTimeout(() => handleIncomingData(mockDataGenerator()), 100);
+                } else if (ws) {
+                    ws.send(payload);
+                }
+            };
+
+            const quickButtons = [
+                { label: "查询状态", cmd: "?", icon: Activity },
+                { label: "Vmax 设定", cmd: "Vmax 2500", icon: Zap },
+                { label: "Vmin 设定", cmd: "Vmin 1000", icon: Zap },
+                { label: "Fmax 设定", cmd: "Fmax 250000", icon: Radio },
+                { label: "Fmin 设定", cmd: "Fmin 150000", icon: Radio },
+                { label: "基准频率", cmd: "REF_FREQ 200000", icon: Server },
+            ];
+
+            return (
+                <div className="min-h-screen bg-[#020617] text-slate-200 font-sans flex flex-col h-screen overflow-hidden">
+                    {/* 顶部导航栏 */}
+                    <header className="glass-header px-6 py-3 flex justify-between items-center shrink-0 z-20">
+                        <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 bg-blue-600 rounded flex items-center justify-center shadow-lg shadow-blue-500/20">
+                                <Cpu className="text-white w-5 h-5" />
+                            </div>
+                            <div>
+                                <h1 className="text-lg font-bold tracking-tight text-white leading-none">芯火征途 <span className="text-blue-400">你好AI</span></h1>
+                                <p className="text-[10px] text-slate-400 font-mono tracking-wider">INTELLIGENT MONITORING TERMINAL</p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-4">
+                            <div className="flex items-center gap-2 px-3 py-1 bg-slate-900/50 rounded-full border border-slate-800">
+                                {isConnected ? <Wifi className="w-3 h-3 text-emerald-500 animate-pulse" /> : <WifiOff className="w-3 h-3 text-red-500" />}
+                                <span className="text-xs font-mono text-slate-300">{isConnected ? 'ONLINE' : 'OFFLINE'}</span>
+                            </div>
+                            <div className="flex items-center bg-slate-800 rounded-lg p-0.5 border border-slate-700">
+                                <button 
+                                    onClick={() => !isConnected && setSimMode(true)}
+                                    className={`px-3 py-1 rounded-md text-xs transition-all ${simMode ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}
+                                >模拟</button>
+                                <button 
+                                    onClick={() => !isConnected && setSimMode(false)}
+                                    className={`px-3 py-1 rounded-md text-xs transition-all ${!simMode ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}
+                                >实机</button>
+                            </div>
+                            <button 
+                                onClick={toggleConnection}
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all ${isConnected ? 'bg-red-500/10 text-red-400 border border-red-500/50 hover:bg-red-500/20' : 'bg-blue-600 text-white hover:bg-blue-500'}`}
+                                title={isConnected ? "断开" : "连接"}
+                            >
+                                <Power className="w-4 h-4" />
+                            </button>
+                        </div>
+                    </header>
+
+                    {/* 内容区域 */}
+                    <main className="flex-1 flex gap-4 p-4 overflow-hidden">
+                        
+                        {/* 左侧主显示区 - 垂直布局 */}
+                        <div className="flex-[3] flex flex-col gap-4 h-full overflow-hidden">
+                            
+                            {/* 1. 顶部参数栏 (Metrics) */}
+                            <div className="grid grid-cols-4 gap-4 shrink-0">
+                                <div className="bg-slate-900/50 backdrop-blur border border-slate-700/50 p-3 rounded-lg">
+                                    <div className="text-[10px] text-slate-400 mb-1 flex items-center gap-1 font-mono uppercase">Frequency</div>
+                                    <div className="text-xl font-mono text-white font-bold crt-effect">
+                                        {(metrics.freq).toFixed(1)} <span className="text-xs text-slate-500 font-normal">Hz</span>
+                                    </div>
+                                </div>
+                                <div className="bg-slate-900/50 backdrop-blur border border-slate-700/50 p-3 rounded-lg">
+                                    <div className="text-[10px] text-slate-400 mb-1 flex items-center gap-1 font-mono uppercase">Vpp</div>
+                                    <div className="text-xl font-mono text-emerald-400 font-bold">
+                                        {(metrics.vmax - metrics.vmin).toFixed(2)} <span className="text-xs text-slate-500 font-normal">V</span>
+                                    </div>
+                                </div>
+                                <div className="bg-slate-900/50 backdrop-blur border border-slate-700/50 p-3 rounded-lg">
+                                    <div className="text-[10px] text-slate-400 mb-1 flex items-center gap-1 font-mono uppercase">THD</div>
+                                    <div className={`text-xl font-mono font-bold ${metrics.thd > 5 ? 'text-red-400' : 'text-amber-400'}`}>
+                                        {metrics.thd.toFixed(2)} <span className="text-xs text-slate-500 font-normal">%</span>
+                                    </div>
+                                </div>
+                                <div className="bg-slate-900/50 backdrop-blur border border-slate-700/50 p-3 rounded-lg">
+                                    <div className="text-[10px] text-slate-400 mb-1 flex items-center gap-1 font-mono uppercase">Type</div>
+                                    <div className="text-xl font-mono text-purple-400 font-bold">
+                                        {metrics.type === 'S' ? 'SINE' : metrics.type === 'Q' ? 'SQUARE' : metrics.type === 'T' ? 'TRIANGLE' : 'UNK'}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 2. 波形显示 */}
+                            <div className="flex-1 panel-border rounded-xl relative overflow-hidden flex flex-col">
+                                <div className="absolute top-2 right-4 z-10 text-[10px] font-mono text-slate-500 bg-slate-900/50 px-2 py-1 rounded">
+                                    SCALE: 1V/div
+                                </div>
+                                <div className="flex-1">
+                                    <ScopeDisplay data={metrics} active={isConnected} />
+                                </div>
+                            </div>
+
+                            {/* 3. 频谱分析 */}
+                            <div className="h-48 panel-border rounded-xl relative overflow-hidden flex flex-col shrink-0">
+                                <div className="absolute top-2 left-3 z-10 text-xs font-bold text-slate-400 flex items-center gap-2">
+                                    <BarChart3 className="w-3 h-3" /> Spectrum
+                                </div>
+                                <div className="flex-1 pt-6 px-2 pb-2">
+                                    <SpectrumDisplay data={metrics} active={isConnected} />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 右侧侧边栏 */}
+                        <div className="flex-1 min-w-[300px] flex flex-col gap-4 h-full overflow-hidden">
+                            
+                            {/* 控制面板 */}
+                            <div className="panel-border rounded-xl p-4 flex flex-col gap-3 shrink-0">
+                                <div className="text-xs font-bold text-slate-400 flex items-center gap-2 uppercase tracking-wider">
+                                    <Terminal className="w-3 h-3" /> Command Center
+                                </div>
+                                
+                                <div className="grid grid-cols-2 gap-2">
+                                    {quickButtons.map((btn, idx) => (
+                                        <button 
+                                            key={idx} 
+                                            onClick={() => sendCommand(btn.cmd)}
+                                            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded flex items-center gap-2 text-xs text-slate-300 transition-all hover:border-slate-500 group"
+                                        >
+                                            <btn.icon className="w-3 h-3 text-slate-500 group-hover:text-blue-400" />
+                                            {btn.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <div className="flex gap-2 mt-2">
+                                    <input 
+                                        type="text" 
+                                        value={inputCmd}
+                                        onChange={(e) => setInputCmd(e.target.value)}
+                                        onKeyDown={(e) => e.key === 'Enter' && sendCommand(inputCmd)}
+                                        placeholder="输入指令..."
+                                        className="flex-1 bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 font-mono"
+                                    />
+                                    <button 
+                                        onClick={() => sendCommand(inputCmd)}
+                                        className="bg-blue-600 hover:bg-blue-500 text-white px-3 rounded flex items-center justify-center"
+                                    >
+                                        <Send className="w-3 h-3" />
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* 系统状态 */}
+                            <div className="panel-border rounded-xl p-4 shrink-0">
+                                <div className="text-xs font-bold text-slate-400 flex items-center gap-2 uppercase tracking-wider mb-3">
+                                    <Server className="w-3 h-3" /> System Status
+                                </div>
+                                <div className="space-y-3">
+                                    <div className="flex justify-between items-center text-xs">
+                                        <span className="text-slate-500">连接质量</span>
+                                        <div className="flex items-center gap-1">
+                                            <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                                <div className="h-full bg-emerald-500 w-[90%]"></div>
+                                            </div>
+                                            <span className="text-emerald-500 font-mono">98%</span>
+                                        </div>
+                                    </div>
+                                     <div className="flex justify-between items-center text-xs">
+                                        <span className="text-slate-500">占空比</span>
+                                        <span className="text-slate-200 font-mono">{metrics.duty.toFixed(2)}%</span>
+                                    </div>
+                                     <div className="flex justify-between items-center text-xs">
+                                        <span className="text-slate-500">相位偏移</span>
+                                        <span className="text-slate-200 font-mono">{metrics.phase.toFixed(2)}°</span>
+                                    </div>
+                                    
+                                    <div className={`mt-2 p-2 rounded border text-xs flex gap-2 items-start ${metrics.thd > 5 ? 'bg-red-500/10 border-red-500/20 text-red-300' : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'}`}>
+                                        {metrics.thd > 5 ? <AlertCircle className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                                        <div>
+                                            <div className="font-bold mb-0.5">{metrics.thd > 5 ? 'Signal Issue' : 'Normal'}</div>
+                                            <div className="opacity-80">{metrics.thd > 5 ? '检测到高谐波失真，建议检查干扰源。' : '各项参数在正常范围内。'}</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 日志 */}
+                            <div className="flex-1 panel-border rounded-xl flex flex-col min-h-0">
+                                <div className="p-3 border-b border-slate-800 flex justify-between items-center bg-slate-900/30">
+                                    <div className="text-xs font-bold text-slate-400 flex items-center gap-2 uppercase tracking-wider">
+                                        <Terminal className="w-3 h-3" /> Log
+                                    </div>
+                                    <div className="text-[10px] font-mono text-slate-600">
+                                        RX:{stats.rxCount} TX:{stats.txCount}
+                                    </div>
+                                </div>
+                                <div className="flex-1 overflow-y-auto p-2 font-mono text-[10px] space-y-1">
+                                    {logs.map((log, i) => (
+                                        <div key={i} className="flex gap-2">
+                                            <span className="text-slate-600 select-none">[{log.time.split(' ')[0]}]</span>
+                                            <span className={`font-bold ${log.dir === 'TX' ? 'text-blue-500' : log.dir === 'RX' ? 'text-emerald-500' : 'text-amber-500'}`}>
+                                                {log.dir}
+                                            </span>
+                                            <span className="text-slate-300 break-all">{log.text}</span>
+                                        </div>
+                                    ))}
+                                    <div ref={logEndRef} />
+                                </div>
+                            </div>
+
+                        </div>
+
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
